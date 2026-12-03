@@ -51,6 +51,7 @@ import pandas as pd
 import quant_core_engine as q
 from market_fetcher import INTERVAL_MS, FetchError, fetch_candles, fetch_price
 from ai_agents import AIGate, scale_result
+from live_executor import LiveOrderSkipped
 from notifier import Notifier, load_env_file
 from state_manager import StateManager
 
@@ -82,7 +83,7 @@ class BotRunner:
                  candle_source: Callable[[str, str, int], pd.DataFrame] | None = None,
                  price_source: Callable[[str], float] | None = None,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                 ai_gate: AIGate | None = None):
+                 ai_gate: AIGate | None = None, state: StateManager | None = None):
         if cfg.interval not in INTERVAL_MS:
             raise ValueError(f"Temporalidad no soportada: {cfg.interval}")
         self.cfg = cfg
@@ -97,7 +98,8 @@ class BotRunner:
         if self.p.daily_sma_len > 0:      # el filtro diario necesita N días completos de velas
             cfg.candles_limit = max(cfg.candles_limit, (self.p.daily_sma_len + 3) * (86_400_000 // self.step))
         self.max_price_gap = cfg.max_price_gap_pct / 100.0
-        self.sm = StateManager(cfg.db_path, cfg.initial_balance, self.p, cfg.fee_pct)
+        # state: una base con órdenes reales (live_executor.LiveStateManager); por defecto, papel.
+        self.sm = state or StateManager(cfg.db_path, cfg.initial_balance, self.p, cfg.fee_pct)
         if ai_gate is None:
             try:
                 ai_gate = AIGate.from_env(cfg.db_path, cfg.interval, clock)
@@ -270,7 +272,12 @@ class BotRunner:
                 out["ai_size_factor"] = factor
                 log.info("%s: el analista reduce el tamaño a %.0f%% (%s)", symbol, factor * 100, review["reason"])
 
-        pid = self.sm.open_from_engine(result, opened_at=bar_close_iso)
+        try:
+            pid = self.sm.open_from_engine(result, opened_at=bar_close_iso)
+        except LiveOrderSkipped as exc:      # solo con ejecución real: sin dinero suficiente o par no disponible
+            out.update(decision="SKIPPED", reason=f"ejecución real: {exc}")
+            log.info("%s: señal %s omitida (%s)", symbol, result["decision"], out["reason"])
+            return out
         pos = next(p for p in self.sm.positions(symbol) if p["id"] == pid)
         log.info("Abierta %s %s @ %.4f (SL %.4f TP %s)", symbol, pos["side"], pos["entry_price"],
                  pos["stop_loss"], f"{pos['take_profit']:.4f}" if pos["take_profit"] > 0 else "trailing")
@@ -332,6 +339,14 @@ class BotRunner:
             ev = self.sm.update_price(symbol, price, at)
             self._handle_events(ev)
             events.extend(ev)
+        sync = getattr(self.sm, "sync_stops", None)      # ejecución real: stop de respaldo en Binance
+        if sync is not None and self.sm.positions():
+            try:
+                ev = sync()
+                self._handle_events(ev)
+                events.extend(ev)
+            except Exception as exc:
+                log.warning("No se pudo sincronizar el stop de respaldo en Binance: %s", exc)
         self._flush_status_alerts()
         return events
 
@@ -454,19 +469,29 @@ def main(argv: list[str] | None = None) -> int:
                         handlers=handlers)
     load_env_file(args.env_file)
 
-    label = None
+    label, live = None, False
     if args.bot:
         b = find_bot(args.bot, args.bots_file)
-        label = b["name"]
+        label, live = b["name"], bool(b.get("live"))
         cli = {"symbols": args.symbols, "interval": args.interval, "db": args.db, "balance": args.balance,
                "params": args.params}
-        cfg, p = bot_settings(b | {k: v for k, v in cli.items() if v is not None}, args.no_short)
+        cfg, p = bot_settings(b | {k: v for k, v in cli.items() if v is not None}, args.no_short or live)
     else:
         cfg, p = settings_from_env(args.symbols, args.interval, args.db, args.balance, args.params, args.no_short)
     if cfg.interval not in RUNNER_INTERVALS:
         raise SystemExit(f"BOT_INTERVAL debe ser uno de {RUNNER_INTERVALS} (recibido {cfg.interval})")
     cfg.fee_pct, cfg.watch_seconds = args.fee, args.watch_seconds
-    bot = BotRunner(cfg, p, notifier=Notifier.from_env(label=label) if label else None)
+    notifier = Notifier.from_env(label=label) if label else Notifier.from_env()
+    state = None
+    if live:      # ficha con "live": true en bots.json → órdenes en Binance Spot (ver live_executor.py)
+        from live_executor import LiveSafetyError, build_live_state
+        try:
+            state, _ = build_live_state(cfg, p, notify=lambda text: notifier.send("LIVE", {}, text))
+        except LiveSafetyError as exc:
+            log.error("Ejecución real NO iniciada: %s", exc)
+            return 2
+        state.reconcile()
+    bot = BotRunner(cfg, p, notifier=notifier, state=state)
     if not bot.notifier.enabled:
         log.warning("Sin WEBHOOK_URL ni TELEGRAM_*: las alertas solo irán al log")
     signal.signal(signal.SIGINT, bot.stop)

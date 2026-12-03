@@ -1,0 +1,34 @@
+[
+  {
+    "id": "trend_real",
+    "name": "Trend Rider real",
+    "trader": "Keiner",
+    "service": "ingresosbot-real",
+    "db": "data/trend_real_state.db",
+    "interval": "4h",
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT",
+      "BNBUSDT",
+      "XRPUSDT",
+      "PAXGUSDT",
+      "DOGEUSDT",
+      "ADAUSDT",
+      "LINKUSDT",
+      "TRXUSDT",
+      "AVAXUSDT",
+      "LTCUSDT"
+    ],
+    "params": "deploy/trend_params.json",
+    "balance": 1000,
+    "live": true,
+    "summary": "Las mismas reglas de Trend Rider, pero con órdenes en Binance Spot (primero en el modo de prueba de Binance). Calcula el riesgo como si la cuenta tuviera 1000 USD, pero nunca compra más que el tope LIVE_MAX_USD (200) ni más que el USDT libre.",
+    "how": [
+      "Entra igual que Trend Rider: ruptura del máximo de 20 velas de 4 h, sobre la EMA 200, cierre diario sobre su media de 200 días y ADX 20 o más. Solo compras, sin apalancamiento.",
+      "Arriesga 1,5% de 1000 (15 USD) por operación; si la compra no cabe en el dinero real, compra menos. Stop inicial a 2 ATR y trailing a 5 ATR, vigilados cada 15 s por el bot y con un stop de respaldo puesto en Binance por si el VPS se cae.",
+      "Balance de la base − 800 = lo que vale la cuenta real. Capa 1 igual que los demás; con el kill switch del panel no abre nada nuevo."
+    ],
+    "backtest": "Ver docs/DINERO_REAL.md: Trend Rider 2022→2026 con 200 USD reales tratados como 1000."
+  }
+]
