@@ -1,0 +1,26 @@
+# systemd: Trend Rider con órdenes en Binance Spot (live_executor.py). NO se activa solo.
+# Antes de encenderlo: LIVE_* en el .env (ver docs/DINERO_REAL.md) y la revisión sin órdenes:
+#   sudo -u ingresosbot .venv/bin/python live_executor.py --env-file .env --check
+# Encender / ver / apagar:
+#   sudo systemctl enable --now ingresosbot-real
+#   journalctl -u ingresosbot-real -f
+#   sudo systemctl stop ingresosbot-real      # deja las posiciones y sus stops de respaldo en Binance
+[Unit]
+Description=Ingresosbot Trend Rider con ordenes reales en Binance Spot (testnet o real segun LIVE_TRADING)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ingresosbot
+Group=ingresosbot
+WorkingDirectory=/opt/Ingresosbot
+ExecStart=/opt/Ingresosbot/.venv/bin/python bot_runner.py --env-file .env --bots-file deploy/bots_real.json --bot trend_real --fee 0.1 --log-file logs/bot-real.log
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
