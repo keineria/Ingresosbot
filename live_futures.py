@@ -161,14 +161,14 @@ class BinanceFuturesTrader(BinanceSpotTrader):
         return bool(self._call("GET", "/fapi/v1/positionSide/dual").get("dualSidePosition"))
 
     def prepare(self, symbol: str) -> None:
-        """Margen aislado y apalancamiento fijo, una vez por par."""
-        if symbol in self._ready:
-            return
-        try:
-            self._call("POST", "/fapi/v1/marginType", {"symbol": symbol, "marginType": "ISOLATED"})
-        except BinanceError as exc:
-            if exc.code != -4046:          # "No need to change margin type": ya estaba aislado
-                raise
+        """Margen aislado (una vez por par) y apalancamiento fijo. El apalancamiento se vuelve a fijar antes de cada
+        apertura porque el módulo manual (manual_futures.py) puede haberlo cambiado en ese par."""
+        if symbol not in self._ready:
+            try:
+                self._call("POST", "/fapi/v1/marginType", {"symbol": symbol, "marginType": "ISOLATED"})
+            except BinanceError as exc:
+                if exc.code != -4046:          # "No need to change margin type": ya estaba aislado
+                    raise
         r = self._call("POST", "/fapi/v1/leverage", {"symbol": symbol, "leverage": self.leverage})
         if int(_f(r.get("leverage"))) != self.leverage:
             raise LiveSafetyError(f"{symbol}: Binance dejó el apalancamiento en {r.get('leverage')}.")

@@ -26,6 +26,11 @@ Endpoints:
   POST /api/kill-switch  {"action": "halt" | "resume" | "toggle", "reason": "..."}
   GET  /api/ai           agentes de IA: gasto del mes, pausa activa, sugerencias pendientes, últimas decisiones
   POST /api/ai/decide    {"kind": "pause" | "hypothesis" | "permission", "id": N, "action": "on" | "no" | "off" | "ok"}
+  GET  /api/manual-futures          mesa manual de Futuros (manual_futures.py): topes, posiciones abiertas e historial
+  POST /api/manual-futures/quote    {"symbol", "side", "margin_usd", "leverage", "stop_price", "tp_price"?} → cálculo
+                                    (pérdida si toca el stop, liquidación, errores); NO manda órdenes
+  POST /api/manual-futures/open     lo mismo + {"confirm": true, "seen_loss_usd": N} → abre con stop en Binance
+  POST /api/manual-futures/close    {"id": N} → cierra solo esa operación manual
 
 Uso:
   python web_server.py                      # lee .env
@@ -54,7 +59,9 @@ from urllib.parse import parse_qs, urlsplit
 import pandas as pd
 
 import quant_core_engine as q
-from binance_account import AccountView
+from binance_account import AccountView, BinanceError
+from live_executor import LiveOrderSkipped, LiveSafetyError
+from manual_futures import ManualDesk, ManualError, start_watcher
 from bot_runner import BOTS_FILE, RunnerConfig, bot_settings, load_bots, settings_from_env
 from market_fetcher import fetch_candles, fetch_price
 from notifier import Notifier, load_env_file
@@ -536,9 +543,14 @@ class BotRegistry:
                 "bots": out}
 
 
-def make_handler(app: DashboardApp | BotRegistry, binance: AccountView | None = None) -> type[BaseHTTPRequestHandler]:
+MANUAL_POST = ("/api/manual-futures/quote", "/api/manual-futures/open", "/api/manual-futures/close")
+
+
+def make_handler(app: DashboardApp | BotRegistry, binance: AccountView | None = None,
+                 manual: ManualDesk | None = None) -> type[BaseHTTPRequestHandler]:
     registry = app if isinstance(app, BotRegistry) else BotRegistry([app])
     binance = binance or AccountView(None)
+    manual = manual or ManualDesk(None, problem="La mesa manual no está configurada.")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "Ingresosbot"
@@ -625,6 +637,9 @@ def make_handler(app: DashboardApp | BotRegistry, binance: AccountView | None = 
                 elif path == "/api/binance":
                     if self._authorized(allow_query=False):
                         self._json(HTTPStatus.OK, binance.snapshot())
+                elif path == "/api/manual-futures":
+                    if self._authorized(allow_query=False):
+                        self._json(HTTPStatus.OK, manual.state())
                 else:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "no encontrado"})
             except ApiError as exc:
@@ -636,12 +651,15 @@ def make_handler(app: DashboardApp | BotRegistry, binance: AccountView | None = 
         def do_POST(self):
             path = urlsplit(self.path).path
             try:
-                if path not in ("/api/scan-now", "/api/kill-switch", "/api/ai/decide"):
+                if path not in ("/api/scan-now", "/api/kill-switch", "/api/ai/decide") + MANUAL_POST:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "no encontrado"})
                     return
                 if not self._authorized(allow_query=False):   # en POST solo cabecera (evita CSRF por URL)
                     return
                 body = self._body()
+                if path in MANUAL_POST:
+                    self._manual(path, body)
+                    return
                 bot = self._bot(body)
                 if path == "/api/scan-now":
                     self._json(HTTPStatus.OK, bot.scan_now())
@@ -655,12 +673,34 @@ def make_handler(app: DashboardApp | BotRegistry, binance: AccountView | None = 
                 log.exception("Error en POST %s", path)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "error interno"})
 
+        def _manual(self, path: str, body: dict) -> None:
+            log.info("Mesa manual %s desde %s: %s", path.rsplit("/", 1)[-1], self._source(),
+                     {k: body.get(k) for k in ("symbol", "side", "margin_usd", "leverage", "stop_price", "tp_price", "id")})
+            try:
+                if path.endswith("/quote"):
+                    out = manual.quote(body)
+                elif path.endswith("/open"):
+                    out = manual.open(body)
+                else:
+                    try:
+                        trade_id = int(body.get("id"))
+                    except (TypeError, ValueError):
+                        raise ManualError("Falta el número de la operación.") from None
+                    out = manual.close(trade_id)
+            except (ManualError, LiveOrderSkipped, LiveSafetyError) as exc:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            except BinanceError as exc:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"Binance: {exc}"})
+                return
+            self._json(HTTPStatus.OK, out)
+
     return Handler
 
 
 def build_server(app: DashboardApp | BotRegistry, host: str = "127.0.0.1", port: int = 8050,
-                 binance: AccountView | None = None) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), make_handler(app, binance))
+                 binance: AccountView | None = None, manual: ManualDesk | None = None) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer((host, port), make_handler(app, binance, manual))
     server.daemon_threads = True
     return server
 
@@ -692,7 +732,12 @@ def main(argv: list[str] | None = None) -> int:
         cfg, params = settings_from_env()
         registry = BotRegistry([DashboardApp(cfg, params, key)])
     binance = AccountView.from_env()
-    server = build_server(registry, host, port, binance)
+    alerts = Notifier.from_env()
+    manual = ManualDesk.from_env(notify=lambda text: alerts.send("MANUAL", {}, text))
+    start_watcher(manual)
+    log.info("Mesa manual de Futuros: %s", f"modo {manual.trader.mode}, llave {manual.trader.key_hint}"
+             if manual.trader else manual.problem)
+    server = build_server(registry, host, port, binance, manual)
     log.info("Cuenta de Binance (solo lectura): %s",
              f"llave {binance.client.key_hint}" if binance.client else "sin configurar")
     log.info("Panel en http://%s:%d con %d bot(s): %s", host, port, len(registry.apps),

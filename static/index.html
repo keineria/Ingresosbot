@@ -303,6 +303,20 @@
     .bn-ro { display: flex; gap: 10px; align-items: flex-start; padding: 12px 15px; margin-bottom: 14px; font-size: 13px; color: var(--ink-2); }
     .bn-ro .i { color: var(--good); flex: none; margin-top: 1px; }
     .bn-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
+    /* Futuros a mano */
+    .mf-grid { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
+    @media (max-width: 1023px) { .mf-grid { grid-template-columns: 1fr; } }
+    .sim-form select { width: 100%; height: 36px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--inset); padding: 0 8px; color: var(--ink); }
+    .mf-quick { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+    .mf-quick button { border: 1px solid var(--line-strong); background: transparent; color: var(--ink-2); border-radius: 8px; font-size: 12px; padding: 3px 8px; cursor: pointer; }
+    .mf-side button[data-side="LONG"][aria-pressed="true"] { color: var(--good); background: var(--good-soft); }
+    .mf-side button[data-side="SHORT"][aria-pressed="true"] { color: var(--bad); background: var(--bad-soft); }
+    .mf-loss { font-size: 26px; font-weight: 700; color: var(--bad); font-variant-numeric: tabular-nums; }
+    .mf-kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 13.5px; margin: 10px 0; }
+    .mf-kv span:nth-child(odd) { color: var(--ink-2); }
+    .mf-msg { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
+    .mf-msg li { padding: 6px 10px; border-radius: 9px; margin-bottom: 6px; }
+    .mf-msg .e { color: var(--bad); background: var(--bad-soft); } .mf-msg .w { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
     @media (max-width: 1023px) { .bn-grid { grid-template-columns: 1fr; } }
     .bn-checks { list-style: none; margin: 0; padding: 6px 16px 14px; }
     .bn-checks li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -454,6 +468,46 @@
       <div class="card bn-ro"><svg class="i"><use href="#i-shield"/></svg>
         <span><b>Solo lectura.</b> El panel solo mira tu saldo: no puede comprar, vender, retirar ni mover nada, y los bots siguen operando en paper (dinero simulado), sin tocar esta cuenta.</span></div>
       <div id="bn-body"></div>
+    </section>
+  </div>
+
+  <!-- Futuros a mano: operaciones que abre Keiner, aparte de los bots -->
+  <div id="manual" class="hidden">
+    <section>
+      <div class="hero-h">
+        <h1>Futuros a mano</h1>
+        <span id="mf-badge" class="pill s-mute">…</span>
+      </div>
+      <p class="hero-sub">Tú decides la moneda, la dirección, el monto y el stop. Antes de abrir ves cuánto pierdes si toca el stop. <span id="mf-when" class="faint"></span></p>
+      <div class="card bn-ro"><svg class="i"><use href="#i-shield"/></svg>
+        <span id="mf-rules"><b>Aparte de los bots.</b> Esta mesa solo cierra lo que ella abrió, nunca toca las posiciones de Tortuga Futuros y no opera una moneda que un bot tenga abierta. El stop queda puesto en Binance aunque el VPS se caiga.</span></div>
+      <div id="mf-problem" class="card bn-empty hidden" style="margin-top:14px"></div>
+      <div id="mf-main" class="mf-grid hidden">
+        <div class="card">
+          <div class="card-h"><svg class="i"><use href="#i-bolt"/></svg>Nueva operación</div>
+          <div class="card-b">
+            <form id="mf-form" class="sim-form" autocomplete="off">
+              <label class="span2">Moneda<select id="mf-symbol"></select></label>
+              <label class="span2">Dirección
+                <span class="seg mf-side" id="mf-side" role="group"><button type="button" data-side="LONG" aria-pressed="true">Largo (gana si sube)</button><button type="button" data-side="SHORT" aria-pressed="false">Corto (gana si baja)</button></span></label>
+              <label>Monto (margen, USD)<input id="mf-margin" type="number" min="1" step="1" inputmode="decimal" value="20"></label>
+              <label>Apalancamiento<span class="seg" id="mf-lev" role="group"></span></label>
+              <label class="span2">Stop (precio, obligatorio)<input id="mf-stop" type="number" step="any" inputmode="decimal">
+                <span class="mf-quick" id="mf-stop-q"><button type="button" data-p="1">1%</button><button type="button" data-p="2">2%</button><button type="button" data-p="3">3%</button><button type="button" data-p="5">5%</button></span></label>
+              <label class="span2">Toma de ganancia (precio, opcional)<input id="mf-tp" type="number" step="any" inputmode="decimal">
+                <span class="mf-quick" id="mf-tp-q"><button type="button" data-r="1.5">1,5 × riesgo</button><button type="button" data-r="2">2 ×</button><button type="button" data-r="3">3 ×</button><button type="button" data-r="0">Sin TP</button></span></label>
+            </form>
+            <div id="mf-quote" style="margin-top:14px"></div>
+            <div class="row" style="display:flex;gap:8px;margin-top:12px"><button type="button" id="mf-open" class="btn primary" disabled>Abrir operación…</button></div>
+          </div>
+        </div>
+        <div>
+          <div class="ov-kpis" id="mf-kpis"></div>
+          <div class="card" style="margin-top:14px"><div class="card-h"><svg class="i"><use href="#i-trend"/></svg>Abiertas</div><div id="mf-open-list"></div></div>
+          <div id="mf-others"></div>
+          <div class="card" style="margin-top:14px"><div class="card-h"><svg class="i"><use href="#i-wallet"/></svg>Historial</div><div id="mf-hist"></div></div>
+        </div>
+      </div>
     </section>
   </div>
 
@@ -649,7 +703,14 @@
 </div>
 
 <!-- Confirmación del kill switch -->
-<div id="kill-modal" class="modal">
+<div id="mf-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="mf-m-title">
+    <form id="mf-m-form">
+      <h3 id="mf-m-title">¿Abrir?</h3>
+      <p id="mf-m-text"></p>
+      <div class="row"><button type="button" class="btn" id="mf-m-cancel">Cancelar</button><button type="submit" class="btn danger" id="mf-m-ok">Sí</button></div>
+    </form>
+  </div>
+  <div id="kill-modal" class="modal">
   <form id="kill-form">
     <h3 id="kill-title">¿Activar el Kill Switch?</h3>
     <p id="kill-text"></p>
@@ -1242,7 +1303,8 @@
           <span class="sw${h === 'running' ? '' : ' off'}"></span>${esc(who(b))}
           <span class="ret ${tone(b.return_pct)}">${nil(b.return_pct) ? '' : signed(b.return_pct, 1) + '%'}</span></button>`;
       }).join('') +
-      `<button type="button" data-view="binance" aria-current="${view === 'binance'}" title="Tu cuenta real de Binance, solo lectura"><svg class="i" style="width:15px;height:15px"><use href="#i-wallet"/></svg>Mi Binance</button>`;
+      `<button type="button" data-view="binance" aria-current="${view === 'binance'}" title="Tu cuenta real de Binance, solo lectura"><svg class="i" style="width:15px;height:15px"><use href="#i-wallet"/></svg>Mi Binance</button>` +
+      `<button type="button" data-view="manual" aria-current="${view === 'manual'}" title="Abrir y cerrar tú mismo operaciones de Futuros"><svg class="i" style="width:15px;height:15px"><use href="#i-bolt"/></svg>Futuros a mano</button>`;
   }
   $('views').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-view]'); if (!b) return;
@@ -1252,16 +1314,17 @@
     if (v === view) return;
     view = v; store.set('ingresosbot.view', v);
     history.replaceState(null, '', v === 'all' ? location.pathname : '#' + encodeURIComponent(v));
-    if (v !== 'all' && v !== 'binance') { botId = v; store.set(BOT, v); scan = null; state = null; }
+    if (v !== 'all' && v !== 'binance' && v !== 'manual') { botId = v; store.set(BOT, v); scan = null; state = null; }
     applyView(); renderViews(); window.scrollTo({ top: 0 }); refresh();
   }
   function applyView() {
-    const all = view === 'all', bn = view === 'binance';
+    const all = view === 'all', bn = view === 'binance' || view === 'manual';
     const chain = $('chain'), home = all ? $('chain-ov') : $('chain-home');
     if (chain.parentNode !== home) { home.appendChild(chain); requestAnimationFrame(drawWires); }
     $('chain-bot').classList.toggle('hidden', !all || !bots || bots.length < 2);
     $('overview').classList.toggle('hidden', !all);
-    $('binance').classList.toggle('hidden', !bn);
+    $('binance').classList.toggle('hidden', view !== 'binance');
+    $('manual').classList.toggle('hidden', view !== 'manual');
     $('detail').classList.toggle('hidden', all || bn);
     $('btn-kill').classList.toggle('hidden', all || bn);
     if (all) document.title = 'Todos los bots · Ingresosbot';
@@ -1545,12 +1608,137 @@
 
   if (window.matchMedia('(max-width: 640px)').matches) $('strat').open = false;   // en el móvil, plegada
 
+  // ── Futuros a mano (manual_futures.py) ──
+  let mfState = null, mfSide = 'LONG', mfLev = 1, mfQuote = null, mfTimer = null, mfBuilt = false, mfAction = null;
+  const SIDE = { LONG: ['Largo', 's-good'], SHORT: ['Corto', 's-bad'] };
+  const REASON = { STOP: 'Stop', TP: 'Toma de ganancia', MANUAL: 'Cerrada por ti', EXTERNO: 'Fuera del panel' };
+  function mfBuild(m) {
+    if (mfBuilt) return; mfBuilt = true;
+    $('mf-symbol').innerHTML = (m.symbols || []).map((x) => `<option value="${esc(x)}">${esc(x.replace('USDT', ''))}</option>`).join('');
+    mfLev = 1;
+    $('mf-lev').innerHTML = Array.from({ length: m.max_leverage || 1 }, (_, i) => `<button type="button" data-lev="${i + 1}" aria-pressed="${i === 0}">${i + 1}x</button>`).join('');
+  }
+  function renderManual() {
+    const m = mfState || {};
+    document.title = 'Futuros a mano · Ingresosbot';
+    $('updated').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-CO');
+    const badge = !m.configured ? ['Sin configurar', 's-mute'] : m.mode === 'real' ? ['DINERO REAL', 's-bad'] : ['Demo · dinero de práctica', 's-good'];
+    $('mf-badge').className = 'pill ' + badge[1]; $('mf-badge').textContent = badge[0];
+    $('mf-problem').classList.toggle('hidden', !!m.configured && !m.error);
+    $('mf-main').classList.toggle('hidden', !m.configured);
+    if (!m.configured) { $('mf-problem').innerHTML = `<b>La mesa manual no está lista.</b><p>${esc(m.problem || '')}</p><p class="note">Pasos en docs/FUTUROS_A_MANO.md del repositorio.</p>`; return; }
+    if (m.error) $('mf-problem').innerHTML = `<b>No se pudo leer Binance.</b><p>${esc(m.error)}</p>`;
+    mfBuild(m);
+    const kpi = (ico, lbl, val, foot) => `<div class="card kpi"><div class="ico"><svg class="i"><use href="#i-${ico}"/></svg></div><div class="lbl">${lbl}</div><div class="val num">${val}</div><div class="foot">${foot}</div></div>`;
+    $('mf-kpis').innerHTML = kpi('wallet', 'USDT libre en Futuros', usd(m.available_usdt), m.mode === 'real' ? 'cuenta real' : 'cuenta demo') +
+      kpi('shield', 'Margen manual en uso', usd(m.margin_used_usd), 'tope ' + usd(m.max_usd)) +
+      kpi('bolt', 'Pérdida máx. por operación', usd(m.max_loss_usd), 'hasta ' + m.max_leverage + 'x') +
+      `<div class="card kpi"><div class="ico"><svg class="i"><use href="#i-trend"/></svg></div><div class="lbl">Resultado cerrado</div><div class="val num ${tone(m.realized_pnl_usd)}">${signed(m.realized_pnl_usd)} $</div><div class="foot">${(m.history || []).length} operaciones</div></div>`;
+    const open = m.open || [];
+    $('mf-open-list').innerHTML = open.length ? `<table class="t"><thead><tr><th>Moneda</th><th class="r">Entrada</th><th class="r">Ahora</th><th class="r">Stop / TP</th><th class="r">Resultado</th><th></th></tr></thead><tbody>${open.map((o) => `<tr>
+        <td data-l="Moneda">${esc(o.symbol.replace('USDT', ''))} ${pill(SIDE[o.side][0], SIDE[o.side][1], true)} <span class="faint">${o.leverage}x</span><div class="faint" style="font-size:12px">${qty(o.qty)} · margen ${usd(o.margin_usd)}</div></td>
+        <td data-l="Entrada" class="r">${px(o.entry_price)}</td>
+        <td data-l="Ahora" class="r">${px(o.mark_price)}</td>
+        <td data-l="Stop / TP" class="r"><span class="bad">${px(o.stop_price)}</span> / ${o.tp_price ? '<span class="good">' + px(o.tp_price) + '</span>' : '—'}<div class="faint" style="font-size:12px">riesgo ${usd(o.risk_usd)}</div></td>
+        <td data-l="Resultado" class="r ${tone(o.pnl_usd)}"><b>${signed(o.pnl_usd)} $</b></td>
+        <td class="r"><button type="button" class="btn sm" data-mf-close="${o.id}">Cerrar</button></td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty">No tienes operaciones manuales abiertas.</div>';
+    const others = m.others || [];
+    $('mf-others').innerHTML = others.length || (m.bot_symbols || []).length ? `<div class="card" style="margin-top:14px"><div class="card-h"><svg class="i"><use href="#i-shield"/></svg>No disponibles en la mesa</div><div class="card-b" style="font-size:13px;color:var(--ink-2)">
+        ${(m.bot_symbols || []).length ? 'Abiertas por un bot: <b>' + esc(m.bot_symbols.join(', ')) + '</b>. ' : ''}${others.length ? 'Posiciones en Binance que no abrió esta mesa: <b>' + esc(others.map((o) => o.symbol + ' ' + signed(o.amt, 4)).join(', ')) + '</b>.' : ''} La mesa no opera esas monedas.</div></div>` : '';
+    const hist = m.history || [];
+    $('mf-hist').innerHTML = hist.length ? `<table class="t"><thead><tr><th>Moneda</th><th class="r">Entrada → salida</th><th>Cómo cerró</th><th class="r">Resultado</th></tr></thead><tbody>${hist.map((h) => `<tr>
+        <td data-l="Moneda">${esc(h.symbol.replace('USDT', ''))} ${pill(SIDE[h.side][0], SIDE[h.side][1], true)}<div class="faint" style="font-size:12px">${localTime(h.closed_at)}</div></td>
+        <td data-l="Entrada → salida" class="r">${px(h.entry_price)} → ${px(h.exit_price)}</td>
+        <td data-l="Cómo cerró">${esc(REASON[h.exit_reason] || h.exit_reason)}</td>
+        <td data-l="Resultado" class="r ${tone(h.pnl_usd)}"><b>${signed(h.pnl_usd)} $</b></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aún no hay operaciones cerradas.</div>';
+  }
+  const mfBody = () => ({ symbol: $('mf-symbol').value, side: mfSide, leverage: mfLev, margin_usd: Number($('mf-margin').value),
+                          stop_price: Number($('mf-stop').value), tp_price: $('mf-tp').value ? Number($('mf-tp').value) : null });
+  function mfLater() { clearTimeout(mfTimer); $('mf-open').disabled = true; mfTimer = setTimeout(mfCalc, 450); }
+  async function mfCalc() {
+    const b = mfBody();
+    if (!b.margin_usd || !b.stop_price) { mfQuote = null; $('mf-quote').innerHTML = '<p class="faint" style="font-size:13px">Pon el monto y el stop para ver cuánto arriesgas.</p>'; return; }
+    try { mfQuote = await api('/api/manual-futures/quote', { method: 'POST', body: JSON.stringify(b) }); }
+    catch (e) { mfQuote = null; $('mf-quote').innerHTML = `<ul class="mf-msg"><li class="e">${esc(e.message)}</li></ul>`; return; }
+    const q = mfQuote;
+    $('mf-quote').innerHTML = (q.qty > 0 ? `<div class="lbl faint" style="font-size:12px">Si toca el stop pierdes (con comisiones)</div><div class="mf-loss">−${fmt(q.loss_at_stop_usd)} $</div>` : '') + `
+      <div class="mf-kv"><span>Precio ahora</span><span class="num">${px(q.price)}</span>
+        <span>Stop</span><span class="num">${px(q.stop_price)} (${fmt(q.stop_pct)}%)</span>
+        ${q.tp_price ? `<span>Si toca la toma de ganancia</span><span class="num good">+${fmt(q.gain_at_tp_usd)} $</span>` : ''}
+        <span>Tamaño de la posición</span><span class="num">${qty(q.qty)} ${esc(q.symbol.replace('USDT', ''))} ≈ ${usd(q.notional_usd)}</span>
+        <span>Margen que se bloquea</span><span class="num">${usd(q.margin_usd)}</span>
+        ${q.leverage > 1 ? `<span>Liquidación aprox.</span><span class="num">${px(q.liquidation_approx)}</span>` : ''}</div>
+      <ul class="mf-msg">${q.errors.map((e) => `<li class="e">${esc(e)}</li>`).join('')}${q.warnings.map((w) => `<li class="w">${esc(w)}</li>`).join('')}</ul>`;
+    $('mf-open').disabled = !q.ok;
+  }
+  function mfLastPrice() { return mfQuote ? mfQuote.price : null; }
+  $('mf-form').addEventListener('input', mfLater);
+  $('mf-symbol').addEventListener('change', () => { $('mf-stop').value = ''; $('mf-tp').value = ''; mfQuote = null; mfCalc(); });
+  $('mf-side').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-side]'); if (!b) return;
+    mfSide = b.dataset.side; $('mf-side').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    $('mf-stop').value = ''; $('mf-tp').value = ''; mfLater();
+  });
+  $('mf-lev').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-lev]'); if (!b) return;
+    mfLev = Number(b.dataset.lev); $('mf-lev').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); mfLater();
+  });
+  async function mfPrice() {
+    if (mfLastPrice()) return mfLastPrice();
+    const q = await api('/api/manual-futures/quote', { method: 'POST', body: JSON.stringify({ ...mfBody(), stop_price: 1, margin_usd: 1 }) }).catch(() => null);
+    return q && q.price;
+  }
+  const round = (v) => Number(v.toPrecision(6));
+  $('mf-stop-q').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button[data-p]'); if (!b) return;
+    const p = await mfPrice(); if (!p) return;
+    const d = mfSide === 'LONG' ? -1 : 1;
+    $('mf-stop').value = round(p * (1 + d * Number(b.dataset.p) / 100)); mfLater();
+  });
+  $('mf-tp-q').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button[data-r]'); if (!b) return;
+    const r = Number(b.dataset.r), stop = Number($('mf-stop').value);
+    if (!r) { $('mf-tp').value = ''; mfLater(); return; }
+    const p = await mfPrice(); if (!p || !stop) return;
+    $('mf-tp').value = round(p + (p - stop) * r); mfLater();
+  });
+  $('mf-open').addEventListener('click', () => {
+    const q = mfQuote; if (!q || !q.ok) return;
+    mfAction = { kind: 'open', body: { ...mfBody(), confirm: true, seen_loss_usd: q.loss_at_stop_usd } };
+    $('mf-m-title').textContent = `¿Abrir ${q.side === 'LONG' ? 'largo' : 'corto'} en ${q.symbol.replace('USDT', '')}${q.mode === 'real' ? ' con DINERO REAL' : ' (demo)'}?`;
+    $('mf-m-text').innerHTML = `Margen ${usd(q.margin_usd)} con ${q.leverage}x (posición ≈ ${usd(q.notional_usd)}). Stop en ${px(q.stop_price)}: si lo toca pierdes cerca de <b class="bad">${fmt(q.loss_at_stop_usd)} $</b>.` +
+      (q.tp_price ? ` Toma de ganancia en ${px(q.tp_price)} (≈ +${fmt(q.gain_at_tp_usd)} $).` : ' Sin toma de ganancia.');
+    $('mf-m-ok').textContent = 'Sí, abrir'; openModal('mf-modal');
+  });
+  $('mf-open-list').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-mf-close]'); if (!b) return;
+    const o = (mfState.open || []).find((x) => String(x.id) === b.dataset.mfClose); if (!o) return;
+    mfAction = { kind: 'close', body: { id: o.id } };
+    $('mf-m-title').textContent = `¿Cerrar ${o.symbol.replace('USDT', '')} ahora?`;
+    $('mf-m-text').innerHTML = `Se vende a precio de mercado. Resultado aproximado ahora: <b class="${tone(o.pnl_usd)}">${signed(o.pnl_usd)} $</b> (más comisiones).`;
+    $('mf-m-ok').textContent = 'Sí, cerrar'; openModal('mf-modal');
+  });
+  $('mf-m-cancel').addEventListener('click', () => closeModal('mf-modal'));
+  $('mf-m-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault(); closeModal('mf-modal');
+    const a = mfAction; mfAction = null; if (!a) return;
+    $('mf-open').disabled = true;
+    try {
+      const r = await api('/api/manual-futures/' + a.kind, { method: 'POST', body: JSON.stringify(a.body) });
+      showError((r.warnings || []).join(' '));
+      if (a.kind === 'open') { $('mf-stop').value = ''; $('mf-tp').value = ''; mfQuote = null; $('mf-quote').innerHTML = `<ul class="mf-msg"><li class="w">Abierta en ${px(r.entry_price)}. Stop puesto en Binance.</li></ul>`; }
+      mfState = await api('/api/manual-futures'); renderManual();
+    } catch (e) { showError(e.message); mfCalc(); }
+  });
+
   // ── Acciones ──
   async function refresh() {
     try {
       overview = await api('/api/overview');
       bots = overview.bots || [];
-      const bn = view === 'binance';
+      const bn = view === 'binance', mv = view === 'manual';
+      if (mv) { applyView(); renderViews(); mfState = await api('/api/manual-futures'); renderManual(); showError(''); return; }
       if (view !== 'all' && !bn && !bots.some((b) => b.id === view)) { view = 'all'; history.replaceState(null, '', location.pathname); }
       if (view !== 'all' && !bn) botId = view;
       if (!bots.some((b) => b.id === botId)) botId = overview.default || (bots[0] && bots[0].id) || '';
@@ -1592,7 +1780,7 @@
       refresh();
     } catch (e) { showError(e.message); }
   });
-  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { closeModal('kill-modal'); closeModal('power-modal'); } });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { closeModal('kill-modal'); closeModal('power-modal'); closeModal('mf-modal'); } });
 
   $('key-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
