@@ -21,9 +21,9 @@ sudo -u ingresosbot mkdir -p data/rebotes
 sudo -u ingresosbot git show origin/claude/project-thread-kxznie:pullback_lab.py > /tmp/pullback_lab.py
 sudo cp /tmp/pullback_lab.py data/rebotes/ && sudo chown ingresosbot: data/rebotes/pullback_lab.py
 # poner al día las velas de 15 min (incremental)
-sudo -u ingresosbot env PYTHONPATH=/opt/Ingresosbot venv/bin/python hunter_lab.py download --csv-dir data/cazador/velas
+sudo -u ingresosbot env PYTHONPATH=/opt/Ingresosbot .venv/bin/python hunter_lab.py download --csv-dir data/cazador/velas
 # correr (un solo núcleo: workers 1 y nice)
-sudo -u ingresosbot env PYTHONPATH=/opt/Ingresosbot nice venv/bin/python data/rebotes/pullback_lab.py run \
+sudo -u ingresosbot env PYTHONPATH=/opt/Ingresosbot nice .venv/bin/python data/rebotes/pullback_lab.py run \
   --csv-dir data/cazador/velas --out-dir data/rebotes/informes --workers 1
 cat data/rebotes/informes/informe_rebotes.md
 ```
