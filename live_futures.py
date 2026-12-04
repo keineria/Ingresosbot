@@ -180,8 +180,11 @@ class BinanceFuturesTrader(BinanceSpotTrader):
         if reduce_only:
             p["reduceOnly"] = "true"
         o = self._call("POST", "/fapi/v1/order", p)
-        for _ in range(3):                 # casi siempre llega FILLED; si no, se consulta
-            if o.get("status") == "FILLED" or _f(o.get("executedQty")) > 0:
+        # Binance a veces responde "FILLED" con executedQty y avgPrice en 0 (pasa en la demo): entonces se
+        # consulta la orden hasta tener la cantidad y el precio reales.
+        for _ in range(6):
+            fill = fut_fill(o)
+            if (fill["qty"] > 0 and fill["avg"] > 0) or o.get("status") in ("CANCELED", "EXPIRED", "REJECTED"):
                 break
             time.sleep(0.5)
             o = self._call("GET", "/fapi/v1/order", {"symbol": symbol, "orderId": o.get("orderId")})
@@ -269,8 +272,16 @@ class FuturesStateManager(StateManager):
         o = self.trader.market(symbol, "BUY" if side == "LONG" else "SELL", qty)
         fill = fut_fill(o)
         if fill["qty"] <= 0 or fill["avg"] <= 0:
-            self._alert(f"⚠️ {symbol}: Binance no llenó la orden ({o.get('status')}). No se abrió nada.")
-            raise LiveOrderSkipped(f"orden no llenada: {o.get('status')}")
+            # Sin datos del llenado no se sabe qué quedó abierto: si Binance muestra posición, se cierra ya
+            # (antes no había ninguna) para no dejarla sin stop.
+            amt = self.trader.position_amt(symbol)
+            if amt != 0:
+                self.trader.market(symbol, "BUY" if amt < 0 else "SELL", abs(amt), reduce_only=True)
+                self._alert(f"⚠️ {symbol}: Binance no confirmó el precio de la orden ({o.get('status')}); "
+                            "se cerró la posición para no dejarla sin stop.")
+            else:
+                self._alert(f"⚠️ {symbol}: Binance no llenó la orden ({o.get('status')}). No se abrió nada.")
+            raise LiveOrderSkipped(f"orden sin llenado confirmado: {o.get('status')}")
         d = 1 if side == "LONG" else -1
         if d * (fill["avg"] - stop_loss) <= 0:
             # El precio ya pasó el stop mientras se llenaba: se cierra enseguida para no quedar sin protección.

@@ -20,7 +20,8 @@ class FakeFutures:
     """Lo justo de USDⓈ-M: filtros, saldo, posiciones one-way, órdenes a mercado (reduceOnly), margen aislado,
     apalancamiento y STOP_MARKET "cerrar posición" por /fapi/v1/algoOrder que llena con trigger()."""
 
-    def __init__(self, usdt=200.0, prices=None, perms=None, hedge=False):
+    def __init__(self, usdt=200.0, prices=None, perms=None, hedge=False, thin_ack=0):
+        self.thin_ack = thin_ack                # respuestas "FILLED" sin cantidad ni precio (como la demo)
         self.prices = prices or {"BTCUSDT": 50000.0, "ETHUSDT": 2000.0}
         self.wallet = usdt
         self.pos: dict[str, dict] = {}          # symbol -> {"amt", "entry"}
@@ -72,6 +73,12 @@ class FakeFutures:
             return 200, {"symbol": p["symbol"], "leverage": int(p["leverage"])}
         if path == "/fapi/v1/order" and method == "POST":
             return self._market(p)
+        if path == "/fapi/v1/order" and method == "GET":
+            o = self.orders[int(p["orderId"])]
+            if self.thin_ack > 1:
+                self.thin_ack -= 1
+                return 200, o | {"executedQty": "0", "avgPrice": "0.00", "cumQuote": "0"}
+            return 200, o
         if path == "/fapi/v1/algoOrder" and method == "POST":
             aid, self.next_id = self.next_id, self.next_id + 1
             self.algos[aid] = {"algoId": aid, "symbol": p["symbol"], "side": p["side"], "orderType": p["type"],
@@ -116,6 +123,8 @@ class FakeFutures:
         o = {"orderId": oid, "symbol": s, "side": side, "status": "FILLED", "executedQty": str(abs(signed)),
              "avgPrice": str(px), "cumQuote": str(abs(signed) * px), "reduceOnly": p.get("reduceOnly") == "true"}
         self.orders[oid] = o
+        if self.thin_ack:
+            return 200, o | {"executedQty": "0", "avgPrice": "0.00", "cumQuote": "0"}
         return 200, o
 
     def trigger(self, s, px):
@@ -281,6 +290,26 @@ class TestLiveFutures(unittest.TestCase):
         self.assertAlmostEqual(fake.pos["ETHUSDT"]["amt"], 0.09 - 0.029, places=9)
         self.assertEqual(len(fake.open_algos("ETHUSDT")), 1)      # el stop "cerrar posición" sigue puesto
         self.assertEqual(sm.trades()[-1]["exit_reason"], "PARTIAL_TP")
+
+    def test_filled_ack_without_quantity_is_looked_up(self):
+        """La demo responde FILLED con executedQty 0: el bot consulta la orden y abre con el precio real."""
+        sm, fake = make()
+        fake.thin_ack = 2                       # la respuesta y la primera consulta llegan vacías
+        self.addCleanup(setattr, lf.time, "sleep", lf.time.sleep); lf.time.sleep = lambda s: None
+        pid = short_btc(sm, units=0.003)
+        self.assertTrue(pid)
+        self.assertAlmostEqual(fake.pos["BTCUSDT"]["amt"], -0.003)
+        self.assertEqual(len(fake.open_algos("BTCUSDT")), 1)
+
+    def test_unconfirmed_fill_closes_the_naked_position(self):
+        """Si Binance nunca confirma el llenado pero hay posición, se cierra: nunca queda sin stop."""
+        sm, fake = make()
+        fake.thin_ack = 99
+        self.addCleanup(setattr, lf.time, "sleep", lf.time.sleep); lf.time.sleep = lambda s: None
+        with self.assertRaises(lf.LiveOrderSkipped):
+            short_btc(sm, units=0.003)
+        self.assertNotIn("BTCUSDT", fake.pos)
+        self.assertEqual(sm.positions("BTCUSDT"), [])
 
     def test_reconcile(self):
         sm, fake = make()
