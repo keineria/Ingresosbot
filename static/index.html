@@ -1281,7 +1281,7 @@
     document.title = 'Mi Binance · Ingresosbot';
     $('updated').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-CO');
     $('bn-when').textContent = b.fetched_at ? 'Leído de Binance ' + ago(b.fetched_at) + '.' : '';
-    const badge = !b.configured ? ['Sin conectar', 's-mute'] : b.ok ? ['Conectada · solo lectura', 's-good'] : b.blocked ? ['Llave bloqueada', 's-bad'] : ['Error al leer', 's-bad'];
+    const badge = !b.configured ? ['Sin conectar', 's-mute'] : b.ok ? ['Conectada · el panel solo lee', 's-good'] : b.blocked ? ['Llave bloqueada', 's-bad'] : ['Error al leer', 's-bad'];
     $('bn-badge').className = 'pill ' + badge[1]; $('bn-badge').textContent = badge[0];
     if (!b.configured) {
       $('bn-body').innerHTML = `<div class="card bn-empty"><b>Aún no has conectado tu cuenta.</b> Necesitas una llave (API key) de Binance de solo lectura:
@@ -1296,7 +1296,8 @@
     const keyCard = `<div class="card"><div class="card-h"><svg class="i"><use href="#i-shield"/></svg>Seguridad de la llave<span class="right faint" style="font-size:12px">${esc(b.key_hint || '')}</span></div>
       <ul class="bn-checks">${b.key ? [
         perms.reading ? check('ok', '✓', 'Puede leer el saldo') : check('no', '✕', 'Falta «Enable Reading»'),
-        perms.risky && perms.risky.length ? check('no', '✕', 'Tiene permisos de más: ' + esc(perms.risky.join(', '))) : check('ok', '✓', 'No puede operar, retirar ni transferir'),
+        perms.risky && perms.risky.length ? check('no', '✕', 'Tiene permisos de más: ' + esc(perms.risky.join(', '))) : check('ok', '✓', 'No puede retirar ni transferir dinero'),
+        perms.trading && perms.trading.length ? check('wa', '!', 'Puede operar (' + esc(perms.trading.join(', ')) + '): es la llave de los bots reales') : '',
         perms.ip_restricted ? check('ok', '✓', 'Solo funciona desde la IP del VPS') : check('wa', '!', 'No está restringida a la IP del VPS'),
       ].join('') : check('no', '✕', 'No se pudo comprobar la llave')}</ul></div>`;
     if (!b.ok) {

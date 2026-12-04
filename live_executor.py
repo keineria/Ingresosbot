@@ -29,7 +29,8 @@ pérdidas que se apuntan son las reales, así que balance_de_la_base − 800 = l
 Variables del .env (las llaves nunca se imprimen):
   LIVE_TRADING=testnet | real
   LIVE_CONFIRM=SI_ES_DINERO_REAL        solo en modo real
-  LIVE_API_KEY=...  LIVE_API_SECRET=...  llave de testnet o de Binance (distinta de la de solo lectura)
+  LIVE_API_KEY=...  LIVE_API_SECRET=...  llave de testnet; en modo real, si están vacías, se usa la llave
+                                        única BINANCE_API_KEY (ver docs/DINERO_REAL.md)
   LIVE_MAX_USD=200                      tope total comprometido
   LIVE_STOP_SLIP_PCT=1.0                el stop de respaldo vende hasta 1% por debajo del stop (stop-limit)
 
@@ -83,7 +84,6 @@ FORBIDDEN_PERMISSIONS = {
     "enableInternalTransfer": "transferir entre cuentas",
     "permitsUniversalTransfer": "transferencias universales",
     "enableMargin": "Margin",
-    "enableFutures": "Futuros",
     "enableVanillaOptions": "Opciones",
     "enablePortfolioMarginTrading": "Portfolio Margin",
 }
@@ -104,6 +104,15 @@ def _f(x) -> float:
         return float(x)
     except (TypeError, ValueError):
         return 0.0
+
+
+def env_key(key_var: str, secret_var: str, real: bool) -> tuple[str, str]:
+    """La llave del bot. En modo real, si no hay una propia, usa la llave única de la cuenta (BINANCE_API_KEY), la
+    misma del panel. Las de prueba (testnet / demo) siempre son aparte: Binance no acepta la real ahí."""
+    key, secret = os.environ.get(key_var, "").strip(), os.environ.get(secret_var, "").strip()
+    if real and not key and not secret:
+        key, secret = os.environ.get("BINANCE_API_KEY", "").strip(), os.environ.get("BINANCE_API_SECRET", "").strip()
+    return key, secret
 
 
 def floor_step(value: float, step: float) -> float:
@@ -129,14 +138,21 @@ def fmt(x: float) -> str:
 # Cliente de Binance Spot
 # ════════════════════════════════════════════════════════════════════════════
 class BinanceSpotTrader:
+    # Lo que cambia entre Spot y Futuros (live_futures.BinanceFuturesTrader hereda y cambia solo esto).
+    URLS = URLS
+    ALLOWED = ALLOWED_CALLS
+    PUBLIC_PATHS = PUBLIC
+    TIME_PATH = "/api/v3/time"
+    MODE_HELP = "LIVE_TRADING debe ser 'testnet' o 'real'"
+
     def __init__(self, api_key: str, api_secret: str, mode: str = "testnet", http: HttpFn = _http,
                  clock: Callable[[], float] = time.time, timeout: float = 10.0):
-        if mode not in URLS:
-            raise LiveSafetyError(f"LIVE_TRADING debe ser 'testnet' o 'real' (recibido {mode!r}).")
+        if mode not in self.URLS:
+            raise LiveSafetyError(f"{self.MODE_HELP} (recibido {mode!r}).")
         if not api_key or not api_secret:
             raise LiveSafetyError("Faltan LIVE_API_KEY y LIVE_API_SECRET en el .env.")
         self.mode = mode
-        self.base_url = URLS[mode]
+        self.base_url = self.URLS[mode]
         self._key, self._secret = api_key.strip(), api_secret.strip().encode()
         self.http, self.clock, self.timeout = http, clock, timeout
         self._offset_ms: int | None = None
@@ -147,7 +163,8 @@ class BinanceSpotTrader:
         mode = os.environ.get("LIVE_TRADING", "testnet").strip().lower() or "testnet"
         if mode == "real" and os.environ.get("LIVE_CONFIRM", "").strip() != CONFIRM_PHRASE:
             raise LiveSafetyError(f"Modo real sin confirmar: pon LIVE_CONFIRM={CONFIRM_PHRASE} en el .env.")
-        return cls(os.environ.get("LIVE_API_KEY", ""), os.environ.get("LIVE_API_SECRET", ""), mode, **kw)
+        key, secret = env_key("LIVE_API_KEY", "LIVE_API_SECRET", mode == "real")
+        return cls(key, secret, mode, **kw)
 
     @property
     def key_hint(self) -> str:
@@ -156,14 +173,17 @@ class BinanceSpotTrader:
     def _now_ms(self) -> int:
         return int(self.clock() * 1000) + (self._offset_ms or 0)
 
+    def _base_for(self, path: str) -> str:
+        return self.base_url
+
     def _call(self, method: str, path: str, params: dict | None = None, _retry: bool = True):
-        if (method, path) not in ALLOWED_CALLS:
-            raise PermissionError(f"{method} {path} no está permitido en live_executor.")
+        if (method, path) not in self.ALLOWED:
+            raise PermissionError(f"{method} {path} no está permitido en {type(self).__name__}.")
         params = {k: v for k, v in (params or {}).items() if v is not None}
         headers = {}
-        if path not in PUBLIC:
+        if path not in self.PUBLIC_PATHS:
             if self._offset_ms is None:
-                server = self._call("GET", "/api/v3/time")
+                server = self._call("GET", self.TIME_PATH)
                 self._offset_ms = int(server["serverTime"]) - int(self.clock() * 1000)
             params |= {"recvWindow": RECV_WINDOW_MS, "timestamp": self._now_ms()}
             query = urllib.parse.urlencode(params)
@@ -171,7 +191,7 @@ class BinanceSpotTrader:
             headers["X-MBX-APIKEY"] = self._key
         else:
             query = urllib.parse.urlencode(params)
-        url = self.base_url + path + ("?" + query if query else "")
+        url = self._base_for(path) + path + ("?" + query if query else "")
         try:
             status, data = self.http(method, url, headers, self.timeout)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -180,7 +200,7 @@ class BinanceSpotTrader:
             return data
         code = data.get("code") if isinstance(data, dict) else None
         msg = str(data.get("msg", "")) if isinstance(data, dict) else str(data)[:200]
-        if code == -1021 and _retry and path not in PUBLIC:
+        if code == -1021 and _retry and path not in self.PUBLIC_PATHS:
             self._offset_ms = None
             return self._call(method, path, {k: v for k, v in params.items()
                                              if k not in ("timestamp", "recvWindow", "signature")}, _retry=False)

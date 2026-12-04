@@ -7,8 +7,9 @@ Qué hace: con una API key de Binance que solo tenga "Enable Reading", lee lo qu
 
 Qué NO puede hacer: crear, cambiar o cancelar órdenes, mover fondos ni retirar. El módulo solo conoce las
 llamadas de READ_ONLY_CALLS y se niega a cualquier otra antes de tocar la red. Además, antes de leer el saldo
-pregunta a Binance qué permisos tiene la llave: si permite operar, retirar o transferir, no la usa.
-Los bots siguen en paper; nada de este archivo se conecta con bot_runner.py.
+pregunta a Binance qué permisos tiene la llave: si permite retirar o transferir, no la usa; si permite operar,
+solo la usa cuando está limitada a la IP del VPS (es la misma llave que usan los bots reales, ver
+docs/DINERO_REAL.md). Nada de este archivo crea órdenes ni se conecta con bot_runner.py.
 
 Configuración (.env):
   BINANCE_API_KEY=...       API Key de la llave de solo lectura
@@ -57,18 +58,23 @@ READ_ONLY_CALLS = frozenset({
 })
 SIGNED = frozenset(p for _, p in READ_ONLY_CALLS) - {"/api/v3/time", "/api/v3/ticker/price"}
 
-# Permisos que una llave de solo lectura NO debe tener. Si Binance dice que alguno está activo, no se usa.
-DANGEROUS_PERMISSIONS = {
-    "enableSpotAndMarginTrading": "operar en Spot y Margin",
+# Una sola llave para el panel y los bots (desde dic-2026): este módulo sigue haciendo solo lecturas, pero acepta
+# una llave que también pueda OPERAR (la usan live_executor.py y live_futures.py) si está limitada a la IP del VPS.
+# Nunca acepta una llave que pueda sacar dinero de la cuenta.
+MOVE_MONEY_PERMISSIONS = {
     "enableWithdrawals": "retirar fondos",
     "enableInternalTransfer": "transferir entre cuentas",
     "permitsUniversalTransfer": "transferencias universales",
+}
+TRADING_PERMISSIONS = {
+    "enableSpotAndMarginTrading": "operar en Spot y Margin",
     "enableMargin": "Margin",
     "enableFutures": "Futuros",
     "enableVanillaOptions": "Opciones",
     "enablePortfolioMarginTrading": "Portfolio Margin",
     "enableFixApiTrade": "operar por FIX API",
 }
+DANGEROUS_PERMISSIONS = MOVE_MONEY_PERMISSIONS | TRADING_PERMISSIONS
 STABLES = ("USDT", "USDC", "FDUSD", "BUSD", "TUSD", "USDP", "DAI")
 WALLETS = ("spot", "earn", "funding")
 
@@ -183,8 +189,12 @@ class BinanceReadOnly:
     # ── lecturas ──
     def permissions(self) -> dict:
         r = self._call("GET", "/sapi/v1/account/apiRestrictions")
-        risky = [label for k, label in DANGEROUS_PERMISSIONS.items() if r.get(k)]
-        return {"reading": bool(r.get("enableReading")), "ip_restricted": bool(r.get("ipRestrict")),
+        ip = bool(r.get("ipRestrict"))
+        trading = [label for k, label in TRADING_PERMISSIONS.items() if r.get(k)]
+        risky = [label for k, label in MOVE_MONEY_PERMISSIONS.items() if r.get(k)]
+        if trading and not ip:           # una llave que opera solo se acepta si está atada a la IP del VPS
+            risky += trading
+        return {"reading": bool(r.get("enableReading")), "ip_restricted": ip, "trading": trading,
                 "risky": risky, "safe": bool(r.get("enableReading")) and not risky}
 
     def prices(self) -> dict[str, float]:
@@ -239,8 +249,12 @@ def build_snapshot(client: BinanceReadOnly, now: Callable[[], float] = time.time
     out["key"] = perms
     if perms["risky"]:
         out["blocked"] = True
-        out["message"] = ("Por seguridad no se usa esta llave: tiene permiso para " + ", ".join(perms["risky"])
-                          + ". Crea una llave nueva con solo «Enable Reading» y pon esa en el .env.")
+        why = ", ".join(perms["risky"])
+        if any(x in MOVE_MONEY_PERMISSIONS.values() for x in perms["risky"]):
+            fix = "Desmarca retiros y transferencias en Binance (Gestión de API)."
+        else:
+            fix = "Si la llave puede operar, debe estar limitada a la IP del VPS (Gestión de API → Restricciones de IP)."
+        out["message"] = f"Por seguridad no se usa esta llave: tiene permiso para {why}. {fix}"
         return out
     if not perms["reading"]:
         out["message"] = "La llave no tiene activado «Enable Reading»: actívalo en Binance o crea una nueva."

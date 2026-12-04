@@ -472,10 +472,11 @@ def main(argv: list[str] | None = None) -> int:
     label, live = None, False
     if args.bot:
         b = find_bot(args.bot, args.bots_file)
-        label, live = b["name"], bool(b.get("live"))
+        label, live = b["name"], b.get("live") or False
         cli = {"symbols": args.symbols, "interval": args.interval, "db": args.db, "balance": args.balance,
                "params": args.params}
-        cfg, p = bot_settings(b | {k: v for k, v in cli.items() if v is not None}, args.no_short or live)
+        spot_live = bool(live) and live != "futures"      # Spot no puede ir en corto; Futuros sí
+        cfg, p = bot_settings(b | {k: v for k, v in cli.items() if v is not None}, args.no_short or spot_live)
     else:
         cfg, p = settings_from_env(args.symbols, args.interval, args.db, args.balance, args.params, args.no_short)
     if cfg.interval not in RUNNER_INTERVALS:
@@ -483,10 +484,14 @@ def main(argv: list[str] | None = None) -> int:
     cfg.fee_pct, cfg.watch_seconds = args.fee, args.watch_seconds
     notifier = Notifier.from_env(label=label) if label else Notifier.from_env()
     state = None
-    if live:      # ficha con "live": true en bots.json → órdenes en Binance Spot (ver live_executor.py)
+    if live:      # "live": true → Binance Spot (live_executor.py); "live": "futures" → Futuros (live_futures.py)
         from live_executor import LiveSafetyError, build_live_state
         try:
-            state, _ = build_live_state(cfg, p, notify=lambda text: notifier.send("LIVE", {}, text))
+            if live == "futures":
+                from live_futures import build_futures_state
+                state, _ = build_futures_state(cfg, p, notify=lambda text: notifier.send("LIVE", {}, text))
+            else:
+                state, _ = build_live_state(cfg, p, notify=lambda text: notifier.send("LIVE", {}, text))
         except LiveSafetyError as exc:
             log.error("Ejecución real NO iniciada: %s", exc)
             return 2
