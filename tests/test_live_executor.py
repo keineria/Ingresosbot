@@ -169,7 +169,7 @@ class TestLiveExecutor(unittest.TestCase):
                 os.environ.pop(k, None)
 
     def test_preflight_real_checks_permissions(self):
-        for bad in ({"enableWithdrawals": True}, {"ipRestrict": False}, {"enableFutures": True},
+        for bad in ({"enableWithdrawals": True}, {"ipRestrict": False}, {"enableVanillaOptions": True},
                     {"enableSpotAndMarginTrading": False}):
             perms = {"enableReading": True, "enableSpotAndMarginTrading": True, "ipRestrict": True} | bad
             fake = FakeBinance(perms=perms)

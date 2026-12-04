@@ -1,0 +1,26 @@
+# systemd: Tortuga 30 con órdenes en Binance Futuros (live_futures.py). NO se activa solo.
+# Antes de encenderlo: LIVE_* en el .env (ver docs/DINERO_REAL.md) y la revisión sin órdenes:
+#   sudo -u ingresosbot .venv/bin/python live_futures.py --env-file .env --check
+# Encender / ver / apagar:
+#   sudo systemctl enable --now ingresosbot-real-futuros
+#   journalctl -u ingresosbot-real-futuros -f
+#   sudo systemctl stop ingresosbot-real-futuros      # deja las posiciones y sus stops de respaldo en Binance
+[Unit]
+Description=Ingresosbot Tortuga 30 con ordenes reales en Binance Futuros (demo o real segun LIVE_FUTURES)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ingresosbot
+Group=ingresosbot
+WorkingDirectory=/opt/Ingresosbot
+ExecStart=/opt/Ingresosbot/.venv/bin/python bot_runner.py --env-file .env --bots-file deploy/bots_real.json --bot tortuga_real --fee 0.05 --log-file logs/bot-real-futuros.log
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

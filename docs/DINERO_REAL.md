@@ -4,6 +4,8 @@ Este bot (`trend_real`, servicio `ingresosbot-real`) usa **las mismas reglas que
 órdenes a Binance Spot. Primero corre en el **modo de prueba de Binance (testnet)**, con dinero falso. Solo
 cuando ahí haya funcionado bien unos días se cambia a dinero real.
 
+> ¿Buscas el bot de **Futuros** (Tortuga, con cortos)? Está en [FUTUROS_REAL.md](FUTUROS_REAL.md).
+
 **Qué puede y qué no puede hacer**
 
 - Solo compra y vende en **Spot**. Sin cortos, sin apalancamiento, sin Futuros ni Margin.
@@ -104,35 +106,46 @@ semanas sin comprar: es lo esperado. Las compras y ventas llegan por Telegram co
 
 ---
 
+## Una sola llave para todo (dinero real)
+
+El panel ("Mi Binance"), Trend Rider real y Tortuga Futuros pueden usar **la misma llave**, la de
+`BINANCE_API_KEY` / `BINANCE_API_SECRET` en el `.env`. Esa llave debe quedar así en **Gestión de API → Editar
+restricciones**:
+
+- **Restringir el acceso solo a IPs de confianza** → la IP del VPS de Francia. **Obligatorio**: sin esto el panel
+  y los bots se niegan a usarla.
+- ✅ **Enable Reading**, ✅ **Enable Spot & Margin Trading**, ✅ **Enable Futures**.
+- ⬜ **Enable Withdrawals**, ⬜ transferencias internas y universales: SIN marcar (con ellas nadie la usa).
+- ⬜ **Margin** (préstamos), ⬜ **Opciones**, ⬜ Portfolio Margin: SIN marcar (ningún bot los usa; los bots se
+  niegan a arrancar si están activos).
+
+El panel sigue haciendo **solo lecturas** con esa llave; la que puede operar es la parte de los bots. En modo
+real, si `LIVE_API_KEY` y `LIVE_FUTURES_API_KEY` están vacías, los bots usan esta llave única.
+
+Los **modos de prueba sí necesitan su propia llave**: Binance no acepta la llave real en testnet ni en la demo
+(`LIVE_API_KEY` para Spot testnet, `LIVE_FUTURES_API_KEY` para la demo de Futuros).
+
+---
+
 ## E. Pasar a dinero real (solo después de probar)
 
-1. En **binance.com** → icono del perfil → **Gestión de API** → **Crear API** → **Generada por el sistema** →
-   nombre `Ingresosbot-real` → códigos de seguridad.
-2. Copia API Key y Secret Key al Bloc de notas.
-3. **Editar restricciones**:
-   - **Restringir el acceso solo a IPs de confianza** → escribe la IP del VPS de Francia → **Confirmar**.
-   - ✅ **Enable Spot & Margin Trading** (aparece después de poner la IP).
-   - ⬜ **Enable Withdrawals**: SIN marcar.
-   - ⬜ Futuros, Margin, Opciones, transferencias universales: SIN marcar.
-   - **Guardar** y confirmar con tus códigos.
-4. Pasa los **200 USDT** a tu billetera **Spot** de Binance.
-5. En el VPS, apaga el bot de prueba y guarda aparte su base (las operaciones de prueba no deben mezclarse
+1. Revisa que la llave única esté como dice la sección de arriba.
+2. Pasa los **200 USDT** a tu billetera **Spot** de Binance.
+3. En el VPS, apaga el bot de prueba y guarda aparte su base (las operaciones de prueba no deben mezclarse
    con las reales):
    ```
    sudo systemctl stop ingresosbot-real
    sudo mv /opt/Ingresosbot/data/trend_real_state.db /opt/Ingresosbot/data/trend_testnet_state.db
    ```
-6. `nano /opt/Ingresosbot/.env` y cambia esas líneas por:
+4. `nano /opt/Ingresosbot/.env` y cambia las líneas de Spot por estas (las de la llave de prueba se borran):
    ```
    LIVE_TRADING=real
    LIVE_CONFIRM=SI_ES_DINERO_REAL
-   LIVE_API_KEY=pega_aquí_la_API_Key_real
-   LIVE_API_SECRET=pega_aquí_la_Secret_Key_real
    LIVE_MAX_USD=200
    ```
-7. Comprueba (punto C): debe decir `LISTO para el modo real` y
+5. Comprueba (punto C): debe decir `LISTO para el modo real` y
    `ok: operar Spot, sin retiros ni transferencias, limitada por IP`.
-8. Enciende: `sudo systemctl start ingresosbot-real`.
+6. Enciende: `sudo systemctl start ingresosbot-real`.
 
 ## Apagar
 

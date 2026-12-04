@@ -166,6 +166,17 @@ class SnapshotTest(unittest.TestCase):
         self.assertIn("retirar fondos", snap["message"])
         self.assertNotIn("/api/v3/account", [p for _, p, _, _ in fake.calls])   # ni siquiera lee el saldo
 
+    def test_one_key_for_panel_and_bots_needs_ip(self):
+        trading = SAFE | {"enableSpotAndMarginTrading": True, "enableFutures": True}
+        fake = FakeBinance(perms=trading)
+        snap = ba.build_snapshot(client(fake))
+        self.assertTrue(snap["ok"])                          # misma llave que los bots: el panel solo lee
+        self.assertEqual(snap["key"]["trading"], ["operar en Spot y Margin", "Futuros"])
+        self.assertEqual(snap["key"]["risky"], [])
+        snap = ba.build_snapshot(client(FakeBinance(perms=trading | {"ipRestrict": False})))
+        self.assertTrue(snap["blocked"])                     # si puede operar, tiene que estar atada a la IP
+        self.assertIn("IP", snap["message"])
+
     def test_warns_when_ip_is_not_restricted(self):
         snap = ba.build_snapshot(client(FakeBinance(perms=SAFE | {"ipRestrict": False})))
         self.assertTrue(snap["ok"])
