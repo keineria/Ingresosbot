@@ -51,7 +51,7 @@ class Rec:
 class TestBotsFile(unittest.TestCase):
     def test_repo_bots_file(self):
         bots = load_bots(ROOT / "deploy" / "bots.json")
-        self.assertEqual([b["id"] for b in bots], ["oficial", "trend", "tortuga", "listados", "rango"])
+        self.assertEqual([b["id"] for b in bots], ["oficial", "trend", "tortuga", "tortuga2", "listados", "rango"])
         for b in bots:
             self.assertTrue(b["summary"] and b["how"] and b["backtest"], b["id"])
             if not b.get("dynamic_symbols"):                     # "Nuevos listados" espera el nombre que elija Keiner
@@ -69,6 +69,10 @@ class TestBotsFile(unittest.TestCase):
         # El panel lee "params" como Params del motor: las reglas propias del bot van en deploy/rango_reglas.json.
         for b in json.loads((ROOT / "deploy" / "bots.json").read_text(encoding="utf-8")):
             bot_settings(b)
+        # Tortuga agresiva (desde el 4-dic-2026, servicio ingresosbot-bot@tortuga2): 200 USD, 2%, trailing 4 ATR.
+        cfg, p = bot_settings(find_bot("tortuga2", ROOT / "deploy" / "bots.json"))
+        self.assertEqual((cfg.interval, cfg.db_path, cfg.initial_balance), ("1d", "data/tortuga2_state.db", 200.0))
+        self.assertEqual((p.donchian_len, p.trail_atr_mult, p.risk_base_pct, p.trend_allow_short), (30, 4.0, 2.0, True))
         cfg, p = bot_settings(find_bot("tortuga", ROOT / "deploy" / "bots.json"))
         self.assertEqual((cfg.interval, cfg.db_path, cfg.initial_balance), ("1d", "data/tortuga_state.db", 500.0))
         self.assertIn("PAXGUSDT", cfg.symbols)

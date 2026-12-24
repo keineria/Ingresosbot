@@ -82,6 +82,31 @@
     "backtest": "2022→oct-2026 con 500 USD en 5 cripto + oro: +161% con caída máx. 19,6% (antes +109%, 13,7%). Positiva en cada año: 2022 +7,6%, 2023 +17%, 2024 +55%, 2025 +21%, últimos 12 meses +17%. Gana entrando en mercado alcista, bajista y lateral. Unas 2 operaciones al mes."
   },
   {
+    "id": "tortuga2",
+    "name": "Tortuga agresiva",
+    "trader": "Keiner",
+    "service": "ingresosbot-bot@tortuga2",
+    "db": "data/tortuga2_state.db",
+    "interval": "1d",
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT",
+      "BNBUSDT",
+      "XRPUSDT",
+      "PAXGUSDT"
+    ],
+    "params": "deploy/tortuga2_params.json",
+    "balance": 200,
+    "summary": "Desde el 4-dic-2026, en papel con 200 USD: la Tortuga 30 de Celeste en versión más agresiva para el mercado bajista. Arriesga 2% por operación (en vez de 1,5%) y asegura antes la ganancia con un trailing de 4 ATR (en vez de 5). Los cortos son solo en papel: con dinero real requieren Futuros 1x.",
+    "how": [
+      "Las mismas entradas que Tortuga 30: rupturas de 30 días en velas diarias, compra sobre la EMA 200 y la media de 200 días, corto bajo ellas, solo con ADX 20 o más.",
+      "Stop inicial a 3 ATR diarios; trailing a 4 ATR que solo se mueve a favor; al ir +2 veces lo arriesgado cierra un tercio.",
+      "Arriesga 2% por operación (1% en THROTTLED), máximo 50% del saldo por moneda, sin apalancamiento, con el mismo Circuit Breaker (Capa 1)."
+    ],
+    "backtest": "Con 200 USD: bajista 2018 +5%, bajista 2022 +9%, bajista actual (oct-2025 a dic-2026) +59%; 2018 a hoy +1.006% con caída máx. 23%. Empezando cualquier mes desde 2018, a 12 meses ganaba 89% de las veces (mediana +28%, peor año -17%). Sigue positiva con comisiones al doble y con los mínimos reales de Binance Futuros."
+  },
+  {
     "id": "listados",
     "name": "Nuevos listados",
     "service": "ingresosbot-listados",

@@ -1,0 +1,17 @@
+{
+  "strategy": "trend",
+  "trend_entry": "breakout",
+  "donchian_len": 30,
+  "trend_sl_atr_mult": 3.0,
+  "trail_atr_mult": 4.0,
+  "daily_sma_len": 200,
+  "trend_exit_on_filter": false,
+  "trend_allow_short": true,
+  "price_tick": 0.0001,
+  "trend_min_adx": 20.0,
+  "trend_partial_at_r": 2.0,
+  "trend_partial_pct": 33.0,
+  "risk_base_pct": 2.0,
+  "risk_throttled_pct": 1.0,
+  "max_position_pct": 50.0
+}

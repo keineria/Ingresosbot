@@ -347,6 +347,9 @@ class BotRunner:
                 events.extend(ev)
             except Exception as exc:
                 log.warning("No se pudo sincronizar el stop de respaldo en Binance: %s", exc)
+        sweep = getattr(self.sm, "earn_sweep", None)    # caja que rinde: USDT quieto a Simple Earn
+        if sweep is not None:
+            sweep()
         self._flush_status_alerts()
         return events
 

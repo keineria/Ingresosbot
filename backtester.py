@@ -302,7 +302,8 @@ def run_portfolio_backtest(datasets: dict[str, pd.DataFrame], p: q.Params | None
                         tdf.groupby(pd.to_datetime(tdf.closed_at, utc=True).dt.year.astype(str))} if n else {})}
     trades = sm.trades()
     sm.close()
-    return {"report": q._clean(rep), "trades": trades}
+    curve = pd.Series(eq[:len(times)], index=pd.DatetimeIndex(times[:len(eq)]), name="equity")
+    return {"report": q._clean(rep), "trades": trades, "equity": curve}
 
 
 def _report(ind, times, start, sm, equity, stats, cfg, p, symbol) -> dict:
