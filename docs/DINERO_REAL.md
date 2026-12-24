@@ -147,6 +147,26 @@ Los **modos de prueba sí necesitan su propia llave**: Binance no acepta la llav
    `ok: operar Spot, sin retiros ni transferencias, limitada por IP`.
 6. Enciende: `sudo systemctl start ingresosbot-real`.
 
+## F. Caja que rinde (opcional, solo dinero real)
+
+Trend Rider pasa la mayor parte del tiempo en dólares (en 2022-2026, un 75% del capital estuvo quieto en
+promedio). Con la caja encendida, ese USDT espera en **Simple Earn Flexible** de la misma cuenta y cobra su
+interés; antes de cada compra el bot rescata lo que falte (el rescate flexible llega a Spot al instante).
+
+- Nunca saca dinero de Binance: solo lo mueve entre Spot y Earn. La llave sigue sin retiros ni transferencias
+  (Binance pide para Earn el mismo permiso "Enable Spot & Margin Trading" que ya usa el bot).
+- Siempre deja `LIVE_EARN_KEEP_USD` en Spot y guarda el sobrante como mucho cada `LIVE_EARN_EVERY_MIN` minutos.
+- Si Earn falla, avisa por Telegram y compra con lo que haya en Spot, como sin caja.
+- La testnet no tiene Earn: en modo prueba la caja se ignora.
+
+Para encenderla, añade al `.env` y reinicia `ingresosbot-real`:
+```
+LIVE_EARN=on
+LIVE_EARN_KEEP_USD=5
+LIVE_EARN_EVERY_MIN=60
+```
+Comprueba con el punto C: la salida trae `"earn"` con el USDT que ya está en Earn y el APR del momento.
+
 ## Apagar
 
 ```

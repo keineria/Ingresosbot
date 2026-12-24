@@ -33,6 +33,11 @@ Variables del .env (las llaves nunca se imprimen):
                                         única BINANCE_API_KEY (ver docs/DINERO_REAL.md)
   LIVE_MAX_USD=200                      tope total comprometido
   LIVE_STOP_SLIP_PCT=1.0                el stop de respaldo vende hasta 1% por debajo del stop (stop-limit)
+  LIVE_EARN=on                          "caja que rinde" (apagada si falta): el USDT quieto va a Simple Earn
+                                        Flexible y se rescata solo antes de cada compra. Solo en modo real
+                                        (la testnet no tiene Earn). Ver EarnCash.
+  LIVE_EARN_KEEP_USD=5                  USDT que siempre queda en Spot
+  LIVE_EARN_EVERY_MIN=60                cada cuánto se guarda en Earn el USDT que sobra
 
 Prueba rápida (no opera, solo revisa llave, permisos, saldo y pares):
   python live_executor.py --env-file .env --check
@@ -75,6 +80,11 @@ ALLOWED_CALLS = frozenset({
     ("POST", "/api/v3/order"),
     ("DELETE", "/api/v3/order"),
     ("GET", "/sapi/v1/account/apiRestrictions"),
+    # Caja que rinde: mover USDT entre Spot y Simple Earn Flexible de la MISMA cuenta (no sale de Binance).
+    ("GET", "/sapi/v1/simple-earn/flexible/list"),
+    ("GET", "/sapi/v1/simple-earn/flexible/position"),
+    ("POST", "/sapi/v1/simple-earn/flexible/subscribe"),
+    ("POST", "/sapi/v1/simple-earn/flexible/redeem"),
 })
 PUBLIC = {"/api/v3/time", "/api/v3/exchangeInfo", "/api/v3/ticker/price"}
 
@@ -157,6 +167,7 @@ class BinanceSpotTrader:
         self.http, self.clock, self.timeout = http, clock, timeout
         self._offset_ms: int | None = None
         self._filters: dict[str, dict] = {}
+        self._earn_products: dict[str, dict] = {}
 
     @classmethod
     def from_env(cls, **kw) -> "BinanceSpotTrader":
@@ -270,6 +281,101 @@ class BinanceSpotTrader:
             raise
 
 
+    # ── Simple Earn Flexible (caja que rinde) ──
+    def earn_product(self, asset: str) -> dict:
+        """Producto flexible del activo: {'productId', 'min', 'apr', 'canPurchase', 'canRedeem'}."""
+        cache = self._earn_products
+        if asset not in cache:
+            rows = self._call("GET", "/sapi/v1/simple-earn/flexible/list", {"asset": asset}).get("rows", [])
+            row = next((r for r in rows if r.get("asset") == asset), None)
+            if not row:
+                raise BinanceError(f"Binance no ofrece {asset} en Simple Earn Flexible.")
+            cache[asset] = {"productId": row["productId"], "min": _f(row.get("minPurchaseAmount")),
+                            "apr": _f(row.get("latestAnnualPercentageRate")),
+                            "canPurchase": bool(row.get("canPurchase", True)),
+                            "canRedeem": bool(row.get("canRedeem", True))}
+        return cache[asset]
+
+    def earn_balance(self, asset: str) -> float:
+        rows = self._call("GET", "/sapi/v1/simple-earn/flexible/position", {"asset": asset}).get("rows", [])
+        return sum(_f(r.get("totalAmount")) for r in rows if r.get("asset") == asset)
+
+    def earn_subscribe(self, asset: str, amount: float) -> dict:
+        # autoSubscribe=false: Binance no debe barrer el Spot por su cuenta; lo decide EarnCash.
+        return self._call("POST", "/sapi/v1/simple-earn/flexible/subscribe", {
+            "productId": self.earn_product(asset)["productId"], "amount": fmt(amount),
+            "autoSubscribe": "false", "sourceAccount": "SPOT"})
+
+    def earn_redeem(self, asset: str, amount: float) -> dict:
+        return self._call("POST", "/sapi/v1/simple-earn/flexible/redeem", {
+            "productId": self.earn_product(asset)["productId"], "amount": fmt(amount), "destAccount": "SPOT"})
+
+
+class EarnCash:
+    """Caja que rinde: el USDT que el bot no usa espera en Simple Earn Flexible en vez de quedarse quieto en Spot.
+
+    - sweep(): como mucho cada `every_s`, guarda en Earn el USDT libre de Spot que pase de `keep_usd`.
+    - ensure_free(need): antes de una compra, si en Spot no alcanza, rescata de Earn lo que falte (el rescate
+      flexible llega a Spot al instante) y espera a verlo en el saldo.
+    Nunca saca dinero de Binance: solo lo mueve entre Spot y Earn de la misma cuenta. Si Earn falla, el bot sigue
+    con lo que haya en Spot (y avisa), como sin caja."""
+
+    def __init__(self, trader: BinanceSpotTrader, keep_usd: float = 5.0, every_s: float = 3600.0,
+                 asset: str = QUOTE, sleep: Callable[[float], Any] = time.sleep, clock: Callable[[], float] = time.time):
+        self.trader, self.keep, self.every, self.asset = trader, max(float(keep_usd), 0.0), float(every_s), asset
+        self.sleep, self.clock = sleep, clock
+        self._last_sweep = 0.0
+
+    def balance(self) -> float:
+        return self.trader.earn_balance(self.asset)
+
+    def sweep(self, force: bool = False) -> float:
+        """Guarda en Earn el sobrante. Devuelve lo guardado (0 si no tocaba o no hacía falta)."""
+        now = self.clock()
+        if not force and now - self._last_sweep < self.every:
+            return 0.0
+        self._last_sweep = now
+        prod = self.trader.earn_product(self.asset)
+        if not prod["canPurchase"]:
+            return 0.0
+        amount = math.floor((self.trader.free(self.asset) - self.keep) * 100) / 100   # centavos
+        if amount <= 0 or amount < max(prod["min"], 1.0):
+            return 0.0
+        self.trader.earn_subscribe(self.asset, amount)
+        log.info("Caja que rinde: %.2f %s a Simple Earn Flexible (APR %.2f%%)", amount, self.asset, prod["apr"] * 100)
+        return amount
+
+    def ensure_free(self, need: float, wait_s: int = 10) -> float:
+        """Deja al menos `need` USDT libres en Spot si Earn lo permite. Devuelve el USDT libre que queda."""
+        free = self.trader.free(self.asset)
+        if free >= need:
+            return free
+        if not self.trader.earn_product(self.asset)["canRedeem"]:
+            return free
+        amount = min(math.ceil((need - free) * 1.01 * 100) / 100, math.floor(self.balance() * 1e8) / 1e8)
+        if amount <= 0:
+            return free
+        self.trader.earn_redeem(self.asset, amount)
+        log.info("Caja que rinde: rescato %.2f %s de Earn para comprar", amount, self.asset)
+        for _ in range(max(wait_s, 1)):
+            free = self.trader.free(self.asset)
+            if free >= need - 0.01:
+                break
+            self.sleep(1)
+        return free
+
+
+def earn_from_env(trader: BinanceSpotTrader) -> EarnCash | None:
+    """EarnCash si LIVE_EARN=on y el modo es real; None en cualquier otro caso (sin caja)."""
+    if os.environ.get("LIVE_EARN", "").strip().lower() not in ("on", "1", "true", "si", "sí"):
+        return None
+    if trader.mode != "real":
+        log.info("LIVE_EARN=on ignorado: la testnet de Binance no tiene Simple Earn")
+        return None
+    return EarnCash(trader, float(os.environ.get("LIVE_EARN_KEEP_USD", "5") or 5),
+                    float(os.environ.get("LIVE_EARN_EVERY_MIN", "60") or 60) * 60)
+
+
 def fill_summary(order: dict, base_asset: str) -> dict:
     """Cantidad neta recibida/entregada y precio medio de una orden llenada (respuesta FULL o consulta)."""
     qty = _f(order.get("executedQty"))
@@ -293,7 +399,8 @@ class LiveStateManager(StateManager):
     """
 
     def __init__(self, db_path, initial_balance, params, fee_pct, trader: BinanceSpotTrader,
-                 max_usd: float, stop_slip_pct: float = 1.0, notify: Callable[[str], Any] | None = None):
+                 max_usd: float, stop_slip_pct: float = 1.0, notify: Callable[[str], Any] | None = None,
+                 earn: EarnCash | None = None):
         super().__init__(db_path, initial_balance, params, fee_pct)
         if params.allow_short or getattr(params, "trend_allow_short", False):
             raise LiveSafetyError("La ejecución real es solo de compras: apaga allow_short y trend_allow_short.")
@@ -303,6 +410,7 @@ class LiveStateManager(StateManager):
             raise LiveSafetyError("LIVE_MAX_USD debe ser mayor que 0.")
         self.trader, self.max_usd, self.stop_slip = trader, float(max_usd), stop_slip_pct / 100.0
         self.notify = notify or (lambda text: None)
+        self.earn = earn
 
     # ── Utilidades ──
     def _stop_key(self, pos_id: int) -> str:
@@ -334,8 +442,8 @@ class LiveStateManager(StateManager):
         if a["status"] == "HALTED" or a["manual_halt"]:
             raise RuntimeError("Cuenta en HALTED: no se pueden abrir posiciones.")
         f = self.trader.filters(symbol)
-        free_usdt = self.trader.free(QUOTE)
         room = self.max_usd - self.open_notional()
+        free_usdt = self._free_for(min(position_units * entry_price, room) / 0.98)
         budget = min(position_units * entry_price, free_usdt * 0.98, room)
         qty = floor_step(budget / entry_price, f["step"])
         if qty < f["min_qty"] or qty * entry_price < f["min_notional"] * 1.05:
@@ -367,6 +475,25 @@ class LiveStateManager(StateManager):
             self._alert(f"⚠️ {symbol}: compra hecha pero no pude poner el stop de respaldo en Binance ({exc}). "
                         "El bot sigue vigilando el stop cada 15 s.")
         return pid
+
+    def _free_for(self, need: float) -> float:
+        """USDT libre en Spot para una compra de `need`; con la caja que rinde, antes rescata lo que falte."""
+        if self.earn is not None and need > 0:
+            try:
+                return self.earn.ensure_free(need)
+            except Exception as exc:
+                self._alert(f"⚠️ No pude rescatar USDT de Simple Earn ({exc}). Compro con lo que haya en Spot.")
+        return self.trader.free(QUOTE)
+
+    def earn_sweep(self) -> float:
+        """Llamada en cada vigilancia; la caja decide si ya toca guardar el sobrante en Earn."""
+        if self.earn is None:
+            return 0.0
+        try:
+            return self.earn.sweep()
+        except Exception as exc:
+            log.warning("Caja que rinde: no pude guardar en Earn (%s)", exc)
+            return 0.0
 
     # ── Cerrar (todo cierre pasa por aquí) ──
     def _book(self, pos: dict, units: float, exit_price: float, reason: str, closed_at: Any,
@@ -483,6 +610,10 @@ def preflight(trader: BinanceSpotTrader, symbols: list[str]) -> dict:
     out["symbols_missing"] = [s for s in symbols if s not in filters]
     bal = trader.balances()
     out["usdt_free"] = bal.get(QUOTE, (0.0, 0.0))[0]
+    if earn_from_env(trader) is not None:
+        prod = trader.earn_product(QUOTE)
+        out["earn"] = {"usdt_en_earn": trader.earn_balance(QUOTE), "apr_pct": round(prod["apr"] * 100, 2),
+                       "keep_usd": float(os.environ.get("LIVE_EARN_KEEP_USD", "5") or 5)}
     return out
 
 
@@ -494,10 +625,12 @@ def build_live_state(cfg, params, notify: Callable[[str], Any] | None = None):
         log.warning("Pares sin mercado en Binance %s: %s (se omiten)", trader.mode, ",".join(pre["symbols_missing"]))
         cfg.symbols = pre["symbols_ok"]
     max_usd = float(os.environ.get("LIVE_MAX_USD", "0") or 0)
+    earn = earn_from_env(trader)
     sm = LiveStateManager(cfg.db_path, cfg.initial_balance, params, cfg.fee_pct, trader, max_usd,
-                          float(os.environ.get("LIVE_STOP_SLIP_PCT", "1.0") or 1.0), notify)
-    log.info("EJECUCIÓN REAL activa: modo %s, llave %s, tope %.2f USD, USDT libre %.2f",
-             trader.mode, trader.key_hint, max_usd, pre["usdt_free"])
+                          float(os.environ.get("LIVE_STOP_SLIP_PCT", "1.0") or 1.0), notify, earn)
+    log.info("EJECUCIÓN REAL activa: modo %s, llave %s, tope %.2f USD, USDT libre %.2f%s",
+             trader.mode, trader.key_hint, max_usd, pre["usdt_free"],
+             f", caja que rinde: {pre['earn']['usdt_en_earn']:.2f} USDT en Earn" if earn else "")
     return sm, pre
 
 
